@@ -1,5 +1,7 @@
+'use client';
+
 import React, { useEffect, useState, useRef } from 'react';
-import { Network, RefreshCw, ZoomIn, ZoomOut, Layers, FileText, Sparkles, Lock, LogIn } from 'lucide-react';
+import { Network, RefreshCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { DocumentItem } from '@/types';
 
 interface GraphNode {
@@ -16,16 +18,14 @@ interface GraphEdge {
   source: string;
   target: string;
   similarity: number;
-  label?: string;
 }
 
 interface KnowledgeGraphProps {
   documents?: DocumentItem[];
   user?: { id: string; name: string; email: string } | null;
-  onOpenAuthModal?: (mode?: 'login' | 'register') => void;
 }
 
-export default function KnowledgeGraph({ documents = [], user, onOpenAuthModal }: KnowledgeGraphProps) {
+export default function KnowledgeGraph({ documents = [], user }: KnowledgeGraphProps) {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [edges, setEdges] = useState<GraphEdge[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,17 +42,17 @@ export default function KnowledgeGraph({ documents = [], user, onOpenAuthModal }
         const rawNodes: GraphNode[] = data.nodes || [];
         const rawEdges: GraphEdge[] = data.edges || [];
 
-        const width = 850;
-        const height = 500;
-        const radius = Math.min(width, height) * 0.35;
+        const width = 820;
+        const height = 460;
+        const radius = Math.min(width, height) * 0.34;
         const center = { x: width / 2, y: height / 2 };
 
         const positionedNodes = rawNodes.map((node, i) => {
-          const angle = (i / rawNodes.length) * 2 * Math.PI;
+          const angle = (i / Math.max(1, rawNodes.length)) * 2 * Math.PI;
           return {
             ...node,
-            x: center.x + radius * Math.cos(angle) + (Math.random() * 50 - 25),
-            y: center.y + radius * Math.sin(angle) + (Math.random() * 50 - 25),
+            x: rawNodes.length === 1 ? center.x : center.x + radius * Math.cos(angle),
+            y: rawNodes.length === 1 ? center.y : center.y + radius * Math.sin(angle),
           };
         });
 
@@ -68,9 +68,8 @@ export default function KnowledgeGraph({ documents = [], user, onOpenAuthModal }
 
   useEffect(() => {
     fetchGraphData();
-  }, [user]);
+  }, [user, documents.length]);
 
-  // Render 2D Canvas Graph matching #1e1e1e grey background
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || nodes.length === 0) return;
@@ -80,21 +79,20 @@ export default function KnowledgeGraph({ documents = [], user, onOpenAuthModal }
     const width = canvas.width;
     const height = canvas.height;
 
-    // 1. Draw Solid Grey Background matching app theme (#1e1e1e)
-    ctx.fillStyle = '#1e1e1e';
+    // Warm paper canvas
+    ctx.fillStyle = '#FAF9F6';
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle Grid Lines
-    ctx.strokeStyle = '#2b2b2b';
+    // Subtle paper grid
+    ctx.strokeStyle = '#ECE9E1';
     ctx.lineWidth = 1;
-    const gridSize = 40;
-    for (let x = 0; x < width; x += gridSize) {
+    for (let x = 0; x < width; x += 36) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
       ctx.stroke();
     }
-    for (let y = 0; y < height; y += gridSize) {
+    for (let y = 0; y < height; y += 36) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
@@ -104,75 +102,49 @@ export default function KnowledgeGraph({ documents = [], user, onOpenAuthModal }
     ctx.save();
     ctx.scale(zoom, zoom);
 
-    // 2. Draw Edges (Links)
+    // Edges
     edges.forEach((edge) => {
-      const sourceNode = nodes.find((n) => n.id === edge.source);
-      const targetNode = nodes.find((n) => n.id === edge.target);
-
-      if (sourceNode?.x && sourceNode?.y && targetNode?.x && targetNode?.y) {
+      const s = nodes.find((n) => n.id === edge.source);
+      const t = nodes.find((n) => n.id === edge.target);
+      if (s?.x && s?.y && t?.x && t?.y) {
         ctx.beginPath();
-        ctx.moveTo(sourceNode.x, sourceNode.y);
-        ctx.lineTo(targetNode.x, targetNode.y);
-
-        const edgeAlpha = Math.min(0.85, Math.max(0.2, edge.similarity * 0.7));
-        ctx.strokeStyle = `rgba(99, 102, 241, ${edgeAlpha})`;
-        ctx.lineWidth = Math.max(1.2, edge.similarity * 2.8);
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(t.x, t.y);
+        ctx.strokeStyle = `rgba(31, 111, 84, ${Math.min(0.65, Math.max(0.2, edge.similarity * 0.6))})`;
+        ctx.lineWidth = Math.max(1.2, edge.similarity * 2.4);
         ctx.stroke();
-
-        // Edge label (similarity percentage)
-        if (edge.similarity > 0.78) {
-          const midX = (sourceNode.x + targetNode.x) / 2;
-          const midY = (sourceNode.y + targetNode.y) / 2;
-          ctx.font = '500 10px Inter, sans-serif';
-          ctx.fillStyle = '#8e8e93';
-          ctx.fillText(`${Math.round(edge.similarity * 100)}%`, midX, midY);
-        }
       }
     });
 
-    // 3. Draw Nodes
+    // Nodes
     nodes.forEach((node) => {
       if (!node.x || !node.y) return;
       const isSelected = selectedNode?.id === node.id;
-      const radius = (node.val || 14) + (isSelected ? 4 : 0);
+      const r = (node.val || 13) + (isSelected ? 3 : 0);
 
-      let nodeColor = '#6366f1';
-      let glowColor = 'rgba(99, 102, 241, 0.35)';
+      let fill = '#1F6F54';
+      if (node.category === 'web') fill = '#0D9488';
+      else if (node.category === 'image') fill = '#B45309';
 
-      if (node.category === 'web') {
-        nodeColor = '#06b6d4';
-        glowColor = 'rgba(6, 182, 212, 0.35)';
-      } else if (node.category === 'image') {
-        nodeColor = '#ec4899';
-        glowColor = 'rgba(236, 72, 153, 0.35)';
-      } else if (node.category === 'audio') {
-        nodeColor = '#f59e0b';
-        glowColor = 'rgba(245, 158, 11, 0.35)';
-      }
-
-      // Outer Ring Effect
       ctx.beginPath();
-      ctx.arc(node.x, node.y, radius + (isSelected ? 8 : 4), 0, 2 * Math.PI);
-      ctx.fillStyle = isSelected ? 'rgba(255, 255, 255, 0.3)' : glowColor;
+      ctx.arc(node.x, node.y, r + 5, 0, 2 * Math.PI);
+      ctx.fillStyle = isSelected ? 'rgba(31, 111, 84, 0.22)' : 'rgba(31, 111, 84, 0.1)';
       ctx.fill();
 
-      // Node Body
       ctx.beginPath();
-      ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI);
-      ctx.fillStyle = nodeColor;
+      ctx.arc(node.x, node.y, r, 0, 2 * Math.PI);
+      ctx.fillStyle = fill;
       ctx.fill();
 
-      ctx.strokeStyle = isSelected ? '#ffffff' : '#383838';
-      ctx.lineWidth = isSelected ? 2.5 : 1.5;
+      ctx.strokeStyle = isSelected ? '#181A18' : '#FFFFFF';
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Label Text
-      ctx.font = isSelected ? '600 12px Inter, sans-serif' : '500 11px Inter, sans-serif';
-      ctx.fillStyle = isSelected ? '#ffffff' : '#ececec';
+      ctx.font = isSelected ? '600 12px sans-serif' : '500 11px sans-serif';
+      ctx.fillStyle = '#181A18';
       ctx.textAlign = 'center';
-
-      const shortTitle = node.label.length > 18 ? node.label.substring(0, 16) + '...' : node.label;
-      ctx.fillText(shortTitle, node.x, node.y + radius + 15);
+      const label = node.label.length > 26 ? `${node.label.slice(0, 24)}...` : node.label;
+      ctx.fillText(label, node.x, node.y + r + 16);
     });
 
     ctx.restore();
@@ -182,159 +154,96 @@ export default function KnowledgeGraph({ documents = [], user, onOpenAuthModal }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const clickX = (e.clientX - rect.left) / zoom;
-    const clickY = (e.clientY - rect.top) / zoom;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const clickX = ((e.clientX - rect.left) * scaleX) / zoom;
+    const clickY = ((e.clientY - rect.top) * scaleY) / zoom;
 
     const clicked = nodes.find((n) => {
       if (!n.x || !n.y) return false;
-      const dist = Math.sqrt((n.x - clickX) ** 2 + (n.y - clickY) ** 2);
-      return dist <= (n.val || 14) + 6;
+      const dist = Math.hypot(n.x - clickX, n.y - clickY);
+      return dist <= (n.val || 13) + 8;
     });
-
     setSelectedNode(clicked || null);
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto px-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+    <div className="space-y-5 max-w-4xl mx-auto pb-10">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-[#ececec] flex items-center gap-2">
-            <Network className="w-5 h-5 text-indigo-400" />
-            Knowledge Network Graph
-          </h2>
-          <p className="text-xs text-[#b4b4b4] mt-0.5">
-            Interactive semantic map displaying relationships & vector similarity links across your RAG knowledge base.
+          <h1 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#181A18] tracking-tight">
+            Knowledge Connections
+          </h1>
+          <p className="text-xs sm:text-sm text-[#5C615C] mt-0.5">
+            Visual map of shared themes and conceptual links across your library.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center bg-[#2f2f2f] border border-[#383838] rounded-xl p-1">
-            <button
-              onClick={() => setZoom((z) => Math.min(1.8, z + 0.15))}
-              className="p-1.5 hover:bg-[#383838] rounded-lg text-[#b4b4b4] hover:text-white transition text-xs"
-              title="Zoom In"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}
-              className="p-1.5 hover:bg-[#383838] rounded-lg text-[#b4b4b4] hover:text-white transition text-xs"
-              title="Zoom Out"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-          </div>
-
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(1))))}
+            aria-label="Zoom out"
+            className="p-2 rounded-lg bg-[#FFFFFF] border border-[#E6E3DA] hover:bg-[#F3F1EB] text-[#5C615C] cursor-pointer"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(1))))}
+            aria-label="Zoom in"
+            className="p-2 rounded-lg bg-[#FFFFFF] border border-[#E6E3DA] hover:bg-[#F3F1EB] text-[#5C615C] cursor-pointer"
+          >
+            <ZoomIn className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
             onClick={fetchGraphData}
             disabled={loading}
-            className="px-3.5 py-2 bg-[#2f2f2f] hover:bg-[#383838] border border-[#383838] text-[#ececec] rounded-xl transition text-xs flex items-center gap-1.5 font-medium cursor-pointer"
+            className="px-3 py-2 rounded-lg bg-[#FFFFFF] border border-[#E6E3DA] hover:bg-[#F3F1EB] text-xs font-medium text-[#181A18] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
-      {/* Main Container Card matching #2f2f2f grey theme */}
-      <div className="bg-[#2f2f2f] rounded-2xl p-5 border border-[#383838] space-y-4 shadow-md">
-        {/* Legend Bar */}
-        <div className="flex flex-wrap items-center gap-4 text-xs text-[#b4b4b4] bg-[#1e1e1e] p-3 rounded-xl border border-[#383838]">
-          <span className="font-semibold text-[#ececec] flex items-center gap-1">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" /> Legend:
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full bg-indigo-500 inline-block" /> Document / PDF
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full bg-cyan-500 inline-block" /> Web / URL
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full bg-pink-500 inline-block" /> Image (OCR)
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full bg-amber-500 inline-block" /> Audio Transcript
-          </span>
-        </div>
-
-        {/* Canvas View */}
-        <div className="relative overflow-hidden rounded-xl border border-[#383838] bg-[#1e1e1e] flex justify-center items-center">
-          {loading ? (
-            <div className="h-[460px] w-full flex flex-col items-center justify-center gap-3 text-[#8e8e93]">
-              <RefreshCw className="w-8 h-8 animate-spin text-indigo-400" />
-              <p className="text-xs font-mono text-zinc-400">Loading Knowledge Network Graph...</p>
-            </div>
-          ) : !user ? (
-            <div className="h-[460px] w-full flex flex-col items-center justify-center gap-3.5 text-[#8e8e93] px-6 text-center">
-              <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-1">
-                <Lock className="w-8 h-8 text-amber-400" />
-              </div>
-              <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[11px] font-semibold font-mono">
-                Guest Mode (Not Signed In)
-              </span>
-              <h3 className="text-base font-bold text-white">Knowledge Network Graph Locked</h3>
-              <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
-                You are currently in Guest Mode. Please Sign In or Register for unlimited document uploads and RAG vector cluster graph visualization.
-              </p>
-              <button
-                type="button"
-                onClick={() => onOpenAuthModal?.('login')}
-                className="mt-2 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-bold text-xs rounded-xl transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>Sign In / Register Now</span>
-              </button>
-            </div>
-          ) : nodes.length === 0 ? (
-            <div className="h-[460px] w-full flex flex-col items-center justify-center gap-3 text-[#8e8e93] px-6 text-center">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-1">
-                <Layers className="w-8 h-8 text-indigo-400" />
-              </div>
-              <h3 className="text-base font-bold text-white">No Uploaded Documents Yet</h3>
-              <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
-                Please upload documents or attach files in Chat to view the vector relationship graph.
-              </p>
-            </div>
-          ) : (
-            <canvas
-              ref={canvasRef}
-              width={850}
-              height={480}
-              onClick={handleCanvasClick}
-              className="w-full h-[480px] cursor-pointer"
-            />
-          )}
-
-          {/* Selected Node Details */}
-          {selectedNode && (
-            <div className="absolute bottom-4 left-4 right-4 sm:right-auto max-w-md bg-[#2f2f2f] border border-[#383838] rounded-2xl p-4 shadow-xl text-xs space-y-2">
-              <div className="flex justify-between items-center font-bold text-[#ececec]">
-                <span className="truncate flex items-center gap-2 text-sm text-indigo-300">
-                  <FileText className="w-4 h-4 text-indigo-400 shrink-0" />
-                  {selectedNode.label}
-                </span>
-                <button
-                  onClick={() => setSelectedNode(null)}
-                  className="text-[#8e8e93] hover:text-white p-1 rounded-lg hover:bg-[#383838] transition"
-                >
-                  ✕
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#383838] text-[11px]">
-                <div>
-                  <span className="text-[#8e8e93]">Type:</span>{' '}
-                  <span className="font-semibold text-[#ececec]">{selectedNode.type}</span>
-                </div>
-                <div>
-                  <span className="text-[#8e8e93]">Category:</span>{' '}
-                  <span className="font-semibold text-cyan-400 capitalize">{selectedNode.category}</span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+      <div className="bg-[#FFFFFF] border border-[#E6E3DA] rounded-2xl overflow-hidden">
+        {loading ? (
+          <div className="h-[380px] flex items-center justify-center text-xs text-[#5C615C] gap-2">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#1F6F54]" />
+            <span>Mapping document connections...</span>
+          </div>
+        ) : nodes.length === 0 ? (
+          <div className="h-[360px] flex flex-col items-center justify-center text-center p-6 space-y-2">
+            <Network className="w-7 h-7 text-[#BDB8AA]" />
+            <p className="text-sm font-semibold text-[#181A18]">No connections mapped yet</p>
+            <p className="text-xs text-[#8A8F8A] max-w-sm">
+              Add at least two notes or documents to visualize shared topics across your library.
+            </p>
+          </div>
+        ) : (
+          <canvas
+            ref={canvasRef}
+            width={820}
+            height={460}
+            onClick={handleCanvasClick}
+            className="w-full h-auto block cursor-pointer"
+          />
+        )}
       </div>
+
+      {selectedNode && (
+        <div className="bg-[#FFFFFF] border border-[#E6E3DA] rounded-xl p-4 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs text-[#8A8F8A] uppercase font-semibold">Selected Source</p>
+            <p className="text-sm font-semibold text-[#181A18] mt-0.5">{selectedNode.label}</p>
+          </div>
+          <span className="text-xs font-mono bg-[#E8F3EE] text-[#165640] px-2.5 py-1 rounded-lg">
+            {selectedNode.type}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

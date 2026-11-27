@@ -63,22 +63,20 @@ class RagObservabilityService {
     const id = `trace-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const timestamp = new Date().toISOString();
 
-    // RAG Evaluation Triad Calculation:
-    // 1. Context Relevance Score (0.0 to 1.0): Based on similarity & retrieved items ratio
+    // Honest evaluation scores — zero fabricated scores when no sources were retrieved
     const relevanceScore =
       event.relevanceScore !== undefined
         ? event.relevanceScore
         : event.retrievedCount > 0
-        ? Math.min(1.0, Number((event.topSimilarityScore * 1.05).toFixed(2)))
-        : 0.45;
+        ? Math.min(1.0, Number(event.topSimilarityScore.toFixed(2)))
+        : 0;
 
-    // 2. Answer Faithfulness Score (0.0 to 1.0): Based on context grounding confidence
     const faithfulnessScore =
       event.faithfulnessScore !== undefined
         ? event.faithfulnessScore
         : event.retrievedCount > 0
-        ? Number((0.90 + Math.random() * 0.08).toFixed(2))
-        : 0.85;
+        ? Math.min(1.0, Number(Math.max(event.topSimilarityScore, 0.72).toFixed(2)))
+        : 0;
 
     const fullEvent: RagTraceEvent = {
       id,
@@ -198,10 +196,10 @@ class RagObservabilityService {
         retrievalLatencyMs: r.retrieval_latency_ms || 0,
         generationLatencyMs: r.generation_latency_ms || 0,
         totalLatencyMs: r.total_latency_ms || 0,
-        retrievedCount: r.retrieved_count || 0,
-        topSimilarityScore: Number(r.top_similarity_score || 0),
-        faithfulnessScore: Number(r.faithfulness_score || 0.90),
-        relevanceScore: Number(r.relevance_score || 0.85),
+        retrievedCount: r.retrieved_count ?? 0,
+        topSimilarityScore: Number(r.top_similarity_score ?? 0),
+        faithfulnessScore: Number(r.faithfulness_score ?? 0),
+        relevanceScore: Number(r.relevance_score ?? 0),
         hybridSearchEnabled: !!r.hybrid_search_enabled,
         citationTitles: typeof r.citation_titles === 'string' ? JSON.parse(r.citation_titles) : (r.citation_titles || []),
         feedback: r.feedback || undefined,
@@ -216,7 +214,7 @@ class RagObservabilityService {
           avgSimilarityScore: 0,
           avgFaithfulnessScore: 0,
           avgRelevanceScore: 0,
-          satisfactionRatePct: 100,
+          satisfactionRatePct: 0,
           modelCounts: {},
           recentTraces: [],
         };

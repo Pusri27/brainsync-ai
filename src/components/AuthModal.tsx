@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { X, Lock, Mail, User, ArrowRight, Loader2, Sparkles, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Lock, Mail, User, ArrowRight, Loader2 } from 'lucide-react';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -23,7 +23,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isDemoLoading, setIsDemoLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    setMode(initialMode);
+    setErrorMsg('');
+  }, [initialMode, isOpen]);
 
   if (!isOpen) return null;
 
@@ -36,7 +42,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     setIsLoading(true);
-
     try {
       const endpoint = mode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const body = mode === 'register' ? { name, email, password } : { email, password };
@@ -48,75 +53,114 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
 
       const data = await res.json();
-
       if (res.ok && data.user) {
         onShowToast(
           'success',
           mode === 'register'
-            ? `Welcome ${data.user.name}! Your account has been created.`
-            : `Welcome back, ${data.user.name}!`
+            ? `Welcome, ${data.user.name}. Your workspace is ready.`
+            : `Signed in as ${data.user.name}.`
         );
         onSuccess(data.user);
         onClose();
       } else {
-        setErrorMsg(data.error || 'Authentication failed. Please try again.');
+        setErrorMsg(data.error || 'Authentication failed. Please check your credentials.');
       }
-    } catch (err: any) {
-      console.error('Auth error:', err);
-      setErrorMsg('Network error. Could not connect to authentication server.');
+    } catch {
+      setErrorMsg('Unable to reach the authentication service. Please try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleDemoAccess = async () => {
+    setErrorMsg('');
+    setIsDemoLoading(true);
+    const demoCreds = {
+      name: 'Alex Rivera',
+      email: 'demo@brainsync.app',
+      password: 'BrainSyncDemo2026!',
+    };
+    try {
+      let res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: demoCreds.email, password: demoCreds.password }),
+      });
+
+      if (!res.ok) {
+        res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(demoCreds),
+        });
+      }
+
+      const data = await res.json();
+      if (res.ok && data.user) {
+        onShowToast('success', 'Signed into demo workspace.');
+        onSuccess(data.user);
+        onClose();
+      } else {
+        setErrorMsg(data.error || 'Could not open demo account.');
+      }
+    } catch {
+      setErrorMsg('Network error while opening demo account.');
+    } finally {
+      setIsDemoLoading(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#181A18]/40 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auth-modal-heading"
+      onClick={onClose}
+    >
       <div
-        className="relative w-full max-w-md bg-[#1e1e22] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-5"
+        className="relative w-full max-w-md bg-[#FFFFFF] border border-[#E6E3DA] rounded-2xl p-6 shadow-xl space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+          aria-label="Close sign in dialog"
+          className="absolute top-4 right-4 p-1.5 rounded-lg text-[#8A8F8A] hover:text-[#181A18] hover:bg-[#F4F2EC] transition-colors cursor-pointer"
         >
-          <X className="w-5 h-5" />
+          <X className="w-4 h-4" />
         </button>
 
-        {/* Modal Header */}
-        <div className="text-center space-y-2 pt-1">
-          <div className="relative mx-auto w-16 h-16 rounded-2xl overflow-hidden shadow-2xl border border-indigo-500/40 p-0.5 bg-gradient-to-tr from-indigo-600 via-purple-600 to-pink-600 group">
-            <img
-              src="/logo.png"
-              alt="BrainSync AI Logo"
-              className="w-full h-full object-cover rounded-[14px] transform group-hover:scale-105 transition-transform duration-300"
-            />
+        {/* Brand Header */}
+        <div className="space-y-1.5 pt-1">
+          <div className="w-9 h-9 rounded-lg bg-[#1F6F54] text-white flex items-center justify-center font-bold text-sm mb-3">
+            B
           </div>
-          <h2 className="text-xl font-bold text-white tracking-tight">
-            {mode === 'login' ? 'Welcome Back to BrainSync AI' : 'Create Your Account'}
+          <h2 id="auth-modal-heading" className="font-editorial text-2xl font-semibold text-[#181A18] tracking-tight">
+            {mode === 'login' ? 'Sign in to BrainSync' : 'Create your workspace'}
           </h2>
-          <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+          <p className="text-xs text-[#5C615C] leading-relaxed">
             {mode === 'login'
-              ? 'Sign in to access premium AI models, persistent chat history, and unlimited document storage.'
-              : 'Register to unlock all top AI models, cloud history, and vector document storage.'}
+              ? 'Sync your notes, documents, and research threads across devices.'
+              : 'Save unlimited documents, persistent research history, and full-library search.'}
           </p>
         </div>
 
-        {/* Mode Switcher Tabs */}
-        <div className="flex bg-[#27272a] p-1 rounded-xl border border-white/5">
+        {/* Mode Tabs */}
+        <div className="grid grid-cols-2 bg-[#F3F1EB] p-1 rounded-xl border border-[#E6E3DA]">
           <button
             type="button"
             onClick={() => {
               setMode('login');
               setErrorMsg('');
             }}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               mode === 'login'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'text-zinc-400 hover:text-white'
+                ? 'bg-[#FFFFFF] text-[#181A18] shadow-xs border border-[#E6E3DA]'
+                : 'text-[#5C615C] hover:text-[#181A18]'
             }`}
           >
-            Sign In
+            Sign in
           </button>
           <button
             type="button"
@@ -124,99 +168,108 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               setMode('register');
               setErrorMsg('');
             }}
-            className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+            className={`py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
               mode === 'register'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'text-zinc-400 hover:text-white'
+                ? 'bg-[#FFFFFF] text-[#181A18] shadow-xs border border-[#E6E3DA]'
+                : 'text-[#5C615C] hover:text-[#181A18]'
             }`}
           >
-            Register
+            Create account
           </button>
         </div>
 
-        {/* Error Alert */}
         {errorMsg && (
-          <div className="p-3 text-xs text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-xl font-mono">
+          <div className="p-3 text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl">
             {errorMsg}
           </div>
         )}
 
-        {/* Auth Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           {mode === 'register' && (
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Full Name</span>
+            <div className="space-y-1">
+              <label htmlFor="auth-name" className="text-xs font-medium text-[#5C615C] flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-[#8A8F8A]" />
+                <span>Full name</span>
               </label>
               <input
+                id="auth-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="John Doe"
+                placeholder="Alex Rivera"
                 required
-                className="w-full bg-[#27272a] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                className="w-full bg-[#FFFFFF] border border-[#D4CFC3] rounded-xl px-3.5 py-2.5 text-sm text-[#181A18] placeholder-[#8A8F8A] focus:outline-none focus:border-[#1F6F54] focus:ring-2 focus:ring-[#1F6F54]/15"
               />
             </div>
           )}
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-              <Mail className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Email Address</span>
+          <div className="space-y-1">
+            <label htmlFor="auth-email" className="text-xs font-medium text-[#5C615C] flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-[#8A8F8A]" />
+              <span>Email address</span>
             </label>
             <input
+              id="auth-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
+              placeholder="you@company.com"
               required
-              className="w-full bg-[#27272a] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+              className="w-full bg-[#FFFFFF] border border-[#D4CFC3] rounded-xl px-3.5 py-2.5 text-sm text-[#181A18] placeholder-[#8A8F8A] focus:outline-none focus:border-[#1F6F54] focus:ring-2 focus:ring-[#1F6F54]/15"
             />
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="space-y-1">
+            <label htmlFor="auth-password" className="text-xs font-medium text-[#5C615C] flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-[#8A8F8A]" />
               <span>Password</span>
             </label>
             <input
+              id="auth-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
+              placeholder="At least 6 characters"
               required
               minLength={6}
-              className="w-full bg-[#27272a] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+              className="w-full bg-[#FFFFFF] border border-[#D4CFC3] rounded-xl px-3.5 py-2.5 text-sm text-[#181A18] placeholder-[#8A8F8A] focus:outline-none focus:border-[#1F6F54] focus:ring-2 focus:ring-[#1F6F54]/15"
             />
           </div>
 
           <button
             type="submit"
-            disabled={isLoading}
-            className="w-full py-3 px-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-sm font-semibold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer active:scale-98"
+            disabled={isLoading || isDemoLoading}
+            className="w-full py-2.5 px-4 bg-[#1F6F54] hover:bg-[#165640] text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-white" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <>
-                <span>{mode === 'login' ? 'Sign In' : 'Create Account'}</span>
+                <span>{mode === 'login' ? 'Sign in' : 'Create account'}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}
           </button>
         </form>
 
-        {/* Features Checklist Footnote */}
-        <div className="pt-2 border-t border-white/5 flex items-center justify-center gap-3 text-[11px] text-zinc-400 font-mono">
-          <span className="flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3 text-emerald-400" /> Secure Auth
-          </span>
-          <span>•</span>
-          <span>Top AI Models</span>
-          <span>•</span>
-          <span>Persistent Memory</span>
+        <div className="flex items-center gap-3 text-[11px] text-[#8A8F8A]">
+          <div className="flex-1 h-px bg-[#E6E3DA]" />
+          <span>or</span>
+          <div className="flex-1 h-px bg-[#E6E3DA]" />
         </div>
+
+        <button
+          type="button"
+          onClick={handleDemoAccess}
+          disabled={isLoading || isDemoLoading}
+          className="w-full py-2.5 px-4 bg-[#FAF9F6] hover:bg-[#F3F1EB] text-[#181A18] border border-[#D4CFC3] text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+        >
+          {isDemoLoading ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1F6F54]" />
+          ) : (
+            <span>Continue with demo account</span>
+          )}
+        </button>
       </div>
     </div>
   );

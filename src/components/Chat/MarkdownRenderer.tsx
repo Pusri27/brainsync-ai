@@ -8,30 +8,25 @@ interface MarkdownRendererProps {
   onSelectCitation?: (citation: any) => void;
 }
 
-// ─────────────────────────────────────────────
-// Inline formatter: bold, italic, code, citation
-// ─────────────────────────────────────────────
 function formatInlineText(
   text: string,
   citations?: Array<any>,
   onSelectCitation?: (citation: any) => void
 ): React.ReactNode[] {
   const clean = text.replace(/^#+\s*/, '');
-
-  // Tokens: **bold**, *italic*, `code`, [N] citation
   const parts = clean.split(/(\*\*[\s\S]*?\*\*|\*[^*\n]+\*|`[^`]+`|\[\d+\])/g);
 
   return parts.map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
-        <strong key={i} className="font-semibold text-white">
+        <strong key={i} className="font-semibold text-[#181A18]">
           {part.slice(2, -2)}
         </strong>
       );
     }
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
-        <em key={i} className="italic text-zinc-300 font-serif">
+        <em key={i} className="italic text-[#3E423E]">
           {part.slice(1, -1)}
         </em>
       );
@@ -40,7 +35,7 @@ function formatInlineText(
       return (
         <code
           key={i}
-          className="px-1.5 py-0.5 rounded-md bg-[#2d2d32] border border-[#3f3f46] text-emerald-300 font-mono text-[13px] inline-block my-0.5"
+          className="px-1.5 py-0.5 rounded bg-[#F3F1EB] border border-[#E6E3DA] text-[#165640] font-mono text-[12.5px]"
         >
           {part.slice(1, -1)}
         </code>
@@ -53,8 +48,8 @@ function formatInlineText(
       return (
         <sup
           key={i}
-          onClick={() => targetCite && onSelectCitation && onSelectCitation(targetCite)}
-          className="citation-link inline-flex items-center justify-center font-mono text-[11px] font-semibold text-indigo-300 bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-500/30 rounded px-1.5 py-0.5 mx-0.5 cursor-pointer transition-all hover:scale-105"
+          onClick={() => targetCite && onSelectCitation?.(targetCite)}
+          className="citation-link"
           title={targetCite ? targetCite.documentTitle : 'Source citation'}
         >
           [{citationMatch[1]}]
@@ -65,12 +60,8 @@ function formatInlineText(
   });
 }
 
-// ─────────────────────────────────────────────
-// Parse a GFM table block into header + rows
-// ─────────────────────────────────────────────
 function parseTable(lines: string[]): { headers: string[]; aligns: string[]; rows: string[][] } | null {
   if (lines.length < 2) return null;
-
   const parseRow = (line: string) =>
     line
       .replace(/^\|/, '')
@@ -79,8 +70,6 @@ function parseTable(lines: string[]): { headers: string[]; aligns: string[]; row
       .map((cell) => cell.trim());
 
   const headers = parseRow(lines[0]);
-
-  // Separator row: must contain :--- or --- patterns
   const separatorRow = parseRow(lines[1]);
   if (!separatorRow.every((cell) => /^:?-+:?$/.test(cell.trim()))) return null;
 
@@ -91,22 +80,15 @@ function parseTable(lines: string[]): { headers: string[]; aligns: string[]; row
   });
 
   const rows = lines.slice(2).map(parseRow);
-
   return { headers, aligns, rows };
 }
 
-// ─────────────────────────────────────────────
-// Main renderer — group lines into blocks first
-// ─────────────────────────────────────────────
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   content,
   citations,
   onSelectCitation,
 }) => {
-  // Strip wrapping code fences the AI sometimes adds
-  const cleaned = content.replace(/^```[a-z]*\n?/gm, '').replace(/\n?```$/gm, '');
-  const rawLines = cleaned.split('\n');
-
+  const rawLines = (content || '').split('\n');
   const blocks: React.ReactNode[] = [];
   let i = 0;
 
@@ -114,13 +96,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     const line = rawLines[i];
     const trimmed = line.trim();
 
-    // ── Skip empty lines ─────────────────────────────
     if (!trimmed) {
       i++;
       continue;
     }
 
-    // ── Fenced code block (``` or ~~~) ───────────────
+    // Fenced code block
     if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
       const fence = trimmed.startsWith('```') ? '```' : '~~~';
       const lang = trimmed.replace(fence, '').trim();
@@ -130,16 +111,15 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         codeLines.push(rawLines[i]);
         i++;
       }
-      i++; // consume closing fence
+      i++;
       blocks.push(
-        <div key={`code-${i}`} className="my-4 rounded-xl overflow-hidden border border-[#3f3f46]/60 shadow-lg bg-[#18181b]">
+        <div key={`code-${i}`} className="my-3.5 rounded-xl overflow-hidden border border-[#E6E3DA] bg-[#F7F5F0]">
           {lang && (
-            <div className="px-4 py-2 bg-[#27272a] text-xs font-mono text-zinc-400 border-b border-[#3f3f46]/40 flex items-center justify-between">
-              <span className="uppercase tracking-wider font-bold">{lang}</span>
-              <span className="text-[10px] text-zinc-500">code block</span>
+            <div className="px-3.5 py-1.5 bg-[#EFECE4] text-[11px] font-mono text-[#5C615C] border-b border-[#E6E3DA] uppercase tracking-wider font-semibold">
+              {lang}
             </div>
           )}
-          <pre className="px-4 py-3.5 overflow-x-auto text-[13.5px] font-mono text-emerald-300 leading-relaxed">
+          <pre className="px-3.5 py-3 overflow-x-auto text-[13px] font-mono text-[#181A18] leading-relaxed">
             <code>{codeLines.join('\n')}</code>
           </pre>
         </div>
@@ -147,25 +127,26 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // ── Horizontal rule (--- or ***) ─────────────────
+    // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      blocks.push(<hr key={`hr-${i}`} className="border-[#383838] my-5 opacity-60" />);
+      blocks.push(<hr key={`hr-${i}`} className="border-[#E6E3DA] my-4" />);
       i++;
       continue;
     }
 
-    // ── Headings ──────────────────────────────────────
+    // Headings
     const headerMatch = trimmed.match(/^(#{1,6})\s+(.*)/);
     if (headerMatch) {
       const level = headerMatch[1].length;
       const text = headerMatch[2];
       const sizeClass =
-        level === 1 ? 'text-2xl font-bold mt-7 mb-3 border-b border-[#3f3f46]/40 pb-2' :
-        level === 2 ? 'text-xl font-bold mt-6 mb-2.5' :
-        level === 3 ? 'text-lg font-semibold mt-5 mb-2 text-zinc-100' :
-        'text-base font-semibold mt-4 mb-1.5 text-zinc-200';
+        level === 1
+          ? 'font-editorial text-xl font-semibold mt-5 mb-2 border-b border-[#E6E3DA] pb-1.5'
+          : level === 2
+          ? 'font-editorial text-lg font-semibold mt-4 mb-2'
+          : 'text-[15px] font-semibold mt-3.5 mb-1.5';
       blocks.push(
-        <div key={`h-${i}`} className={`${sizeClass} text-white tracking-tight leading-snug`}>
+        <div key={`h-${i}`} className={`${sizeClass} text-[#181A18] tracking-tight leading-snug`}>
           {formatInlineText(text, citations, onSelectCitation)}
         </div>
       );
@@ -173,7 +154,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // ── Blockquote ────────────────────────────────────
+    // Blockquote
     if (trimmed.startsWith('> ')) {
       const quoteLines: string[] = [];
       while (i < rawLines.length && rawLines[i].trim().startsWith('>')) {
@@ -181,12 +162,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         i++;
       }
       blocks.push(
-        <div
-          key={`bq-${i}`}
-          className="border-l-3 border-indigo-400 pl-4 py-2.5 my-3 bg-indigo-500/10 rounded-r-xl shadow-inner"
-        >
+        <div key={`bq-${i}`} className="border-l-2 border-[#1F6F54] pl-3.5 py-2 my-3 bg-[#F3F1EB]/70 rounded-r-lg">
           {quoteLines.map((ql, qi) => (
-            <p key={qi} className="italic text-zinc-200 text-sm leading-relaxed">
+            <p key={qi} className="italic text-[#464A46] text-sm leading-relaxed">
               {formatInlineText(ql, citations, onSelectCitation)}
             </p>
           ))}
@@ -195,7 +173,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // ── GFM Table (line starts with |) ───────────────
+    // Table
     if (trimmed.startsWith('|')) {
       const tableLines: string[] = [];
       while (i < rawLines.length && rawLines[i].trim().startsWith('|')) {
@@ -208,33 +186,22 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         const alignClass = (a: string) =>
           a === 'center' ? 'text-center' : a === 'right' ? 'text-right' : 'text-left';
         blocks.push(
-          <div key={`tbl-${i}`} className="my-5 overflow-x-auto rounded-xl border border-[#3f3f46]/50 shadow-md">
+          <div key={`tbl-${i}`} className="my-4 overflow-x-auto rounded-xl border border-[#E6E3DA]">
             <table className="w-full text-sm border-collapse">
               <thead>
-                <tr className="bg-[#27272a] border-b border-[#3f3f46]/60 text-white">
+                <tr className="bg-[#F3F1EB] border-b border-[#E6E3DA] text-[#181A18]">
                   {headers.map((h, hi) => (
-                    <th
-                      key={hi}
-                      className={`px-4 py-3 font-semibold ${alignClass(aligns[hi] ?? 'left')}`}
-                    >
+                    <th key={hi} className={`px-3.5 py-2.5 font-semibold text-xs ${alignClass(aligns[hi] ?? 'left')}`}>
                       {formatInlineText(h, citations, onSelectCitation)}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2a2a2e]">
+              <tbody className="divide-y divide-[#E6E3DA] bg-[#FFFFFF]">
                 {rows.map((row, ri) => (
-                  <tr
-                    key={ri}
-                    className={`transition-colors ${
-                      ri % 2 === 0 ? 'bg-[#18181b]/90' : 'bg-[#202023]/90'
-                    } hover:bg-[#2a2a2e]`}
-                  >
+                  <tr key={ri} className="hover:bg-[#FAF9F6]">
                     {row.map((cell, ci) => (
-                      <td
-                        key={ci}
-                        className={`px-4 py-2.5 text-zinc-200 ${alignClass(aligns[ci] ?? 'left')}`}
-                      >
+                      <td key={ci} className={`px-3.5 py-2 text-[#323632] ${alignClass(aligns[ci] ?? 'left')}`}>
                         {formatInlineText(cell, citations, onSelectCitation)}
                       </td>
                     ))}
@@ -248,64 +215,48 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       continue;
     }
 
-    // ── Bullet list ───────────────────────────────────
-    if (/^[-*+]\s/.test(trimmed)) {
-      const listItems: string[] = [];
-      while (i < rawLines.length && /^[-*+]\s/.test(rawLines[i].trim())) {
-        listItems.push(rawLines[i].trim().replace(/^[-*+]\s+/, ''));
+    // Bullet list
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < rawLines.length && /^[-*•]\s+/.test(rawLines[i].trim())) {
+        items.push(rawLines[i].trim().replace(/^[-*•]\s+/, ''));
         i++;
       }
       blocks.push(
-        <ul key={`ul-${i}`} className="my-3 space-y-2 ml-1">
-          {listItems.map((item, ii) => (
-            <li key={ii} className="flex items-start gap-2.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 mt-2 shrink-0 shadow-sm" />
-              <span className="flex-1 text-zinc-200 text-[15px] leading-relaxed">
-                {formatInlineText(item, citations, onSelectCitation)}
-              </span>
-            </li>
+        <ul key={`ul-${i}`} className="list-disc pl-5 space-y-1.5 my-2.5 text-[14.5px] text-[#2C302C] leading-relaxed">
+          {items.map((item, idx) => (
+            <li key={idx}>{formatInlineText(item, citations, onSelectCitation)}</li>
           ))}
         </ul>
       );
       continue;
     }
 
-    // ── Numbered list ─────────────────────────────────
-    if (/^\d+\.\s/.test(trimmed)) {
-      const listItems: string[] = [];
-      while (i < rawLines.length && /^\d+\.\s/.test(rawLines[i].trim())) {
-        listItems.push(rawLines[i].trim().replace(/^\d+\.\s+/, ''));
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < rawLines.length && /^\d+\.\s+/.test(rawLines[i].trim())) {
+        items.push(rawLines[i].trim().replace(/^\d+\.\s+/, ''));
         i++;
       }
       blocks.push(
-        <ol key={`ol-${i}`} className="my-3 space-y-2 ml-1">
-          {listItems.map((item, ii) => (
-            <li key={ii} className="flex items-start gap-2.5">
-              <span className="font-mono text-xs font-bold text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded shrink-0 mt-0.5">
-                {ii + 1}
-              </span>
-              <span className="flex-1 text-zinc-200 text-[15px] leading-relaxed">
-                {formatInlineText(item, citations, onSelectCitation)}
-              </span>
-            </li>
+        <ol key={`ol-${i}`} className="list-decimal pl-5 space-y-1.5 my-2.5 text-[14.5px] text-[#2C302C] leading-relaxed">
+          {items.map((item, idx) => (
+            <li key={idx}>{formatInlineText(item, citations, onSelectCitation)}</li>
           ))}
         </ol>
       );
       continue;
     }
 
-    // ── Paragraph ─────────────────────────────────────
+    // Normal paragraph
     blocks.push(
-      <p key={`p-${i}`} className="leading-relaxed text-zinc-200 text-[15px]">
+      <p key={`p-${i}`} className="text-[14.5px] text-[#2C302C] leading-[1.68] my-2">
         {formatInlineText(trimmed, citations, onSelectCitation)}
       </p>
     );
     i++;
   }
 
-  return (
-    <div className="space-y-2.5 font-sans text-[15px] text-zinc-100 leading-relaxed">
-      {blocks}
-    </div>
-  );
+  return <div className="space-y-0.5">{blocks}</div>;
 };

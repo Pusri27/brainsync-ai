@@ -2,13 +2,46 @@
 @import "tailwindcss/components";
 @import "tailwindcss/utilities";
 
+:root {
+  --bg-paper: #FAF9F6;
+  --bg-sidebar: #F3F1EB;
+  --bg-card: #FFFFFF;
+  --bg-subtle: #F4F2EC;
+  --border-paper: #E6E3DA;
+  --border-strong: #D4CFC3;
+  --ink-primary: #181A18;
+  --ink-secondary: #5C615C;
+  --ink-muted: #8A8F8A;
+  --sage: #1F6F54;
+  --sage-hover: #165640;
+  --sage-soft: #E8F3EE;
+  --sage-border: #B9DEC9;
+}
+
 @layer base {
   body {
-    @apply bg-[#212121] text-[#ececec] antialiased font-sans text-base leading-relaxed min-h-screen selection:bg-[#383838] selection:text-white;
+    background-color: var(--bg-paper);
+    color: var(--ink-primary);
+    font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: #D5ECE1;
+    color: #123D2E;
   }
 }
 
-/* Custom Scrollbar */
+.font-editorial {
+  font-family: var(--font-serif), Georgia, "Times New Roman", serif;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -19,61 +52,15 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #383838;
+  background: #D8D4C9;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #424242;
+  background: #BDB8AA;
 }
 
-/* Citation link badges with larger font */
+/* Citation badge */
 .citation-link {
-  @apply inline-flex items-center px-2.5 py-1 ml-1 rounded-md text-xs font-mono font-medium bg-[#2f2f2f] text-[#ececec] border border-[#383838] hover:bg-[#383838] hover:border-zinc-500 cursor-pointer select-none transition-colors;
-}
-
-/* ProseMirror Style with Larger Fonts */
-.ProseMirror {
-  outline: none;
-  min-height: 380px;
-}
-
-.ProseMirror p.is-editor-empty:first-child::before {
-  color: #8e8e93;
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  pointer-events: none;
-}
-
-.ProseMirror h1 {
-  @apply text-2xl font-bold text-zinc-100 mt-6 mb-3;
-}
-
-.ProseMirror h2 {
-  @apply text-xl font-semibold text-zinc-200 mt-5 mb-2.5;
-}
-
-.ProseMirror h3 {
-  @apply text-lg font-medium text-zinc-300 mt-4 mb-2;
-}
-
-.ProseMirror p {
-  @apply text-[#ececec] leading-relaxed mb-3.5 text-base;
-}
-
-.ProseMirror ul {
-  @apply list-disc list-inside space-y-1.5 text-[#ececec] text-base mb-3.5 pl-1;
-}
-
-.ProseMirror ol {
-  @apply list-decimal list-inside space-y-1.5 text-[#ececec] text-base mb-3.5 pl-1;
-}
-
-.ProseMirror blockquote {
-  @apply border-l-2 border-zinc-500 pl-4 italic text-zinc-400 my-4 py-1 text-base bg-[#2f2f2f]/50 rounded-r;
-}
-
-.ProseMirror code {
-  @apply bg-[#2f2f2f] text-zinc-200 px-2 py-0.5 rounded font-mono text-sm border border-[#383838];
+  @apply inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded text-[11px] font-mono font-semibold bg-[#E8F3EE] text-[#165640] border border-[#B9DEC9] hover:bg-[#D5ECE1] cursor-pointer select-none transition-colors;
 }

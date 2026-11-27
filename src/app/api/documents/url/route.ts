@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { generateEmbedding } from '@/lib/openrouter';
+import { generateBatchEmbeddings } from '@/lib/openrouter';
+import { getAuthUser } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
   try {
+    const user = getAuthUser(req);
     const { url, title: customTitle } = await req.json();
 
     if (!url || typeof url !== 'string' || !url.startsWith('http')) {
-      return NextResponse.json({ error: 'Valid URL parameter starting with http(s):// is required' }, { status: 400 });
+      return NextResponse.json({ error: 'Valid URL starting with http(s):// is required' }, { status: 400 });
     }
 
-    // 1. Scrape web page content
     const baseUrl = req.nextUrl.origin;
     const scrapeRes = await fetch(`${baseUrl}/api/scrape`, {
       method: 'POST',
@@ -31,41 +32,45 @@ export async function POST(req: NextRequest) {
     }
 
     if (!pageContent) {
-      pageContent = `Web document imported from ${url}. Summary and knowledge content extracted for BrainSync RAG retrieval.`;
+      pageContent = `Captured web page from ${url}.`;
     }
 
-    // 2. Insert Document record into DB
+    const sizeKb = `${Math.max(0.01, Buffer.byteLength(pageContent, 'utf8') / (1024 * 1024)).toFixed(2)} MB`;
+
     const docRes = await query(
-      `INSERT INTO documents (title, file_path, file_type, status)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO documents (title, file_path, file_type, file_size, status, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, title, created_at`,
-      [pageTitle, url, 'URL/Web Page', 'PROCESSING']
+      [pageTitle, url, 'Web Page', sizeKb, 'PROCESSING', user ? user.id : null]
     );
 
     const docId = docRes.rows[0].id;
 
-    // 3. Chunk text content (500–1000 chars per chunk)
-    const chunkSize = 800;
+    const chunkSize = 900;
     const chunks: string[] = [];
-    for (let i = 0; i < pageContent.length; i += chunkSize) {
-      chunks.push(pageContent.substring(i, i + chunkSize));
+    for (let i = 0; i < pageContent.length && chunks.length < 40; i += chunkSize) {
+      const slice = pageContent.substring(i, i + chunkSize).trim();
+      if (slice.length > 10) chunks.push(slice);
     }
+    if (chunks.length === 0) chunks.push(pageContent);
 
-    // 4. Generate embeddings and store document_chunks
+    const embeddings = await generateBatchEmbeddings(chunks);
     for (let i = 0; i < chunks.length; i++) {
-      const chunkText = chunks[i];
-      const embedding = await generateEmbedding(chunkText);
-      const vectorSqlString = `[${embedding.join(',')}]`;
-
+      const vectorSqlString = `[${embeddings[i].join(',')}]`;
       await query(
         `INSERT INTO document_chunks (document_id, content, embedding, page_number, metadata)
          VALUES ($1, $2, $3::vector, $4, $5::jsonb)`,
-        [docId, chunkText, vectorSqlString, i + 1, JSON.stringify({ sourceUrl: url, chunkIndex: i })]
+        [docId, chunks[i], vectorSqlString, i + 1, JSON.stringify({ sourceUrl: url, chunkIndex: i })]
       );
     }
 
-    // 5. Update document status to READY
-    await query(`UPDATE documents SET status = 'READY' WHERE id = $1`, [docId]);
+    const updatedRes = await query(
+      `UPDATE documents
+       SET status = 'READY', chunks_count = $1
+       WHERE id = $2
+       RETURNING id, title, file_path as "filePath", file_type as "fileType", file_size as "fileSize", status, chunks_count as "chunksCount", created_at as "createdAt"`,
+      [chunks.length, docId]
+    );
 
     return NextResponse.json({
       success: true,
@@ -73,6 +78,7 @@ export async function POST(req: NextRequest) {
       title: pageTitle,
       url,
       chunkCount: chunks.length,
+      document: updatedRes.rows[0],
     });
   } catch (error: any) {
     console.error('Error in URL ingestion route:', error);

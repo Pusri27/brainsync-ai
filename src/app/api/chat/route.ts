@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { generateEmbedding, getOpenRouterCompletion } from '@/lib/openrouter';
+import { getOpenRouterCompletion } from '@/lib/openrouter';
+import { DEFAULT_FREE_MODEL, resolveSafeFreeModel } from '@/lib/models';
 import { performHybridSearch } from '@/lib/hybridSearch';
 import { ragObserver } from '@/lib/observability';
 import { getAuthUser } from '@/lib/auth';
@@ -11,7 +12,7 @@ export async function POST(req: NextRequest) {
 
     const {
       message,
-      model = 'openai/gpt-4o-mini',
+      model: requestedModel = DEFAULT_FREE_MODEL,
       conversationId: inputConvId,
       selectedDocumentId,
       urls,
@@ -21,6 +22,8 @@ export async function POST(req: NextRequest) {
       documentIds = [],
       guestHistory = [],
     } = await req.json();
+
+    const safeModel = resolveSafeFreeModel(requestedModel);
 
     if (!message || typeof message !== 'string') {
       return NextResponse.json({ error: 'Message parameter is required' }, { status: 400 });
@@ -306,46 +309,36 @@ Respond in clear, professional, friendly language. Use markdown headings (###), 
 Reference Document Context:
 ${contextText}`;
 
-    // 6. Get completion from OpenRouter with full conversation history
-    const openRouterText = await getOpenRouterCompletion(
+    // 6. Get completion from strictly $0 OpenRouter free models with automatic fallback
+    const completionResult = await getOpenRouterCompletion(
       [
         { role: 'system', content: systemPrompt },
         ...historyMessages,
         { role: 'user', content: sanitizedMessage },
       ],
-      model
+      safeModel,
+      { maxTokens: 1200, temperature: 0.35, timeoutMs: 16000 }
     );
 
-    let finalContent = openRouterText;
+    const effectiveModel = completionResult.modelUsed || safeModel;
+    let finalContent = completionResult.content;
 
     if (!finalContent) {
       if (citations.length > 0) {
-        const sourceListText = citations
-          .map((c: any) => `- **${c.documentTitle}**${c.url ? ` ([link](${c.url}))` : ''}`)
+        const excerptList = citations
+          .slice(0, 3)
+          .map((c: any, idx: number) => {
+            const cleanExcerpt = (c.content || '').replace(/^\[Document:[^\]]+\]\n?/, '').trim().slice(0, 260);
+            return `- **[${idx + 1}] ${c.documentTitle}** (p.${c.pageNumber || 1}): ${cleanExcerpt}...`;
+          })
           .join('\n');
-        finalContent = `Here is the breakdown for your query (**"${sanitizedMessage}"**):
-
-### Information Summary
-Information from the retrieved sources was analyzed to answer your question.
-
-### Sources Referenced
-${sourceListText}
-
-> **Note:** Response compiled from your selected sources.`;
+        finalContent = `The AI model is momentarily busy, so here are the most relevant excerpts found in your library for **"${sanitizedMessage}"**:\n\n${excerptList}\n\nClick **Retry** in a moment for a full synthesized answer.`;
       } else {
-        finalContent = `Here is the information for your query (**"${sanitizedMessage}"**):
-
-### Summary
-I have processed your query using AI model knowledge. Let me know if you would like more specific details!`;
+        finalContent = `The AI service is momentarily busy. Please click **Retry** in a few seconds.`;
       }
     }
 
-    // Clean up any remaining computer backtick syntax or raw tech symbols in finalContent
-    finalContent = finalContent
-      .replace(/`([^`]+)`/g, '**$1**')
-      .replace(/\\`/g, '');
-
-    // 7. Save assistant response + citations to Neon DB (ONLY if authenticated)
+    // 7. Save assistant response + citations to DB (ONLY if authenticated)
     if (user) {
       await query(
         `INSERT INTO chat_messages (conversation_id, sender, content, citations)
@@ -354,56 +347,57 @@ I have processed your query using AI model knowledge. Let me know if you would l
       );
     }
 
-    // 8. Generate a clean, concise title for new conversations using AI (ONLY if authenticated)
+    // 8. Generate a clean, concise title for new conversations using $0 free model (ONLY if authenticated)
     let suggestedTitle: string | null = null;
     if (user && isNewConversation) {
       try {
-        const titlePrompt = await getOpenRouterCompletion(
+        const titleResult = await getOpenRouterCompletion(
           [
             {
               role: 'system',
               content:
-                'You are a concise conversation title generator. Create a brief title (maximum 6 words, no quotes, no trailing period) summarizing the main topic of the following user message in English. Reply ONLY with the title text.',
+                'Create a concise thread title (maximum 6 words, no quotes, no trailing period) summarizing the user message. Reply ONLY with the title text.',
             },
             { role: 'user', content: sanitizedMessage },
           ],
-          'openai/gpt-4o-mini'
+          'nvidia/nemotron-3.5-lightning:free',
+          { maxTokens: 40, temperature: 0.2, timeoutMs: 8000 }
         );
 
-        if (titlePrompt && titlePrompt.trim().length > 0) {
-          // Strip surrounding quotes if AI added them
-          suggestedTitle = titlePrompt.trim().replace(/^["\']+|["\']+$/g, '').substring(0, 80);
-          // Update title in DB
-          await query(
-            'UPDATE conversations SET title = $1 WHERE id = $2',
-            [suggestedTitle, conversationId]
-          );
+        const rawTitle = titleResult.content || sanitizedMessage.slice(0, 56);
+        if (rawTitle && rawTitle.trim().length > 0) {
+          suggestedTitle = rawTitle.trim().replace(/^["']+|["']+$/g, '').substring(0, 72);
+          await query('UPDATE conversations SET title = $1 WHERE id = $2', [suggestedTitle, conversationId]);
         }
       } catch (titleErr) {
         console.warn('Title generation skipped:', titleErr);
       }
     }
 
-    // 9. Generate 3 dynamic context-aware follow-up question prompts
+    // 9. Generate 3 dynamic context-aware follow-up question prompts using $0 free model
     let suggestedFollowUps: string[] = [];
     try {
-      const followUpRaw = await getOpenRouterCompletion(
+      const followUpRes = await getOpenRouterCompletion(
         [
           {
             role: 'system',
             content:
-              'You are a follow-up prompt generator. Based on the user query and assistant response, generate EXACTLY 3 short, engaging follow-up prompt suggestions (under 7 words each) that the user might want to ask next in English. Return ONLY a valid JSON array of 3 strings without any emojis, e.g. ["Explain more about this topic", "Compare with practical alternatives", "Provide step-by-step guidance"]. Do NOT include markdown blocks or extra text.',
+              'Generate EXACTLY 3 short follow-up questions (under 7 words each, no emojis) based on the user query and answer. Return ONLY a valid JSON array of 3 strings.',
           },
-          { role: 'user', content: `Query: "${sanitizedMessage}"\nResponse: "${finalContent.substring(0, 400)}"` },
+          { role: 'user', content: `Query: "${sanitizedMessage}"\nAnswer: "${finalContent.substring(0, 380)}"` },
         ],
-        'openai/gpt-4o-mini'
+        'nvidia/nemotron-3.5-lightning:free',
+        { maxTokens: 120, temperature: 0.3, timeoutMs: 8000 }
       );
 
-      if (followUpRaw) {
-        const cleaned = followUpRaw.trim().replace(/^```json\s*|```$/g, '');
+      if (followUpRes.content) {
+        const cleaned = followUpRes.content.trim().replace(/^```json\s*|```$/g, '');
         const parsed = JSON.parse(cleaned);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          suggestedFollowUps = parsed.slice(0, 3).map((s: any) => String(s).trim().replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, ''));
+          suggestedFollowUps = parsed
+            .slice(0, 3)
+            .map((s: any) => String(s).trim().replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, ''))
+            .filter(Boolean);
         }
       }
     } catch (followUpErr) {
@@ -412,23 +406,22 @@ I have processed your query using AI model knowledge. Let me know if you would l
 
     if (suggestedFollowUps.length === 0) {
       suggestedFollowUps = [
-        'Can you explain this further?',
-        'Give practical real-world examples',
-        'Summarize key takeaways',
+        'Explain this in more detail',
+        'List the key action items',
+        'Compare alternative approaches',
       ];
     }
 
-
     const totalLatency = Date.now() - startTime;
-    const topScore = citations.length > 0 ? citations[0].similarityScore || 0.88 : 0;
+    const topScore = citations.length > 0 ? citations[0].similarityScore || 0 : 0;
 
     const trace = await ragObserver.logTrace({
       userId: user ? user.id : 'guest',
       query: sanitizedMessage,
-      model,
-      embeddingLatencyMs: embeddingLatencyMs || 80,
-      retrievalLatencyMs: retrievalLatencyMs || 120,
-      generationLatencyMs: Math.max(100, totalLatency - retrievalLatencyMs),
+      model: effectiveModel,
+      embeddingLatencyMs: embeddingLatencyMs || 2,
+      retrievalLatencyMs: retrievalLatencyMs || 0,
+      generationLatencyMs: Math.max(50, totalLatency - retrievalLatencyMs),
       totalLatencyMs: totalLatency,
       retrievedCount: citations.length,
       topSimilarityScore: topScore,
@@ -440,14 +433,14 @@ I have processed your query using AI model knowledge. Let me know if you would l
       conversationId: conversationId,
       content: finalContent,
       citations: citations,
-      modelUsed: model,
+      modelUsed: effectiveModel,
       suggestedTitle,
       suggestedFollowUps,
       traceId: trace.id,
       stages: [
-        { name: 'Embedding Query', latencyMs: embeddingLatencyMs || 80, status: 'completed' },
-        { name: 'Hybrid Vector + BM25 Search', latencyMs: retrievalLatencyMs || 120, status: 'completed' },
-        { name: 'AI Answer Synthesis', latencyMs: Math.max(100, totalLatency - retrievalLatencyMs), status: 'completed' },
+        { name: 'Query Analysis', latencyMs: embeddingLatencyMs || 2, status: 'completed' },
+        { name: 'Library Retrieval', latencyMs: retrievalLatencyMs || 0, status: 'completed' },
+        { name: 'Answer Synthesis', latencyMs: Math.max(50, totalLatency - retrievalLatencyMs), status: 'completed' },
       ],
     });
 

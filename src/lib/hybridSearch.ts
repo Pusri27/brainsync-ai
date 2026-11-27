@@ -20,10 +20,9 @@ export async function performHybridSearch(
   userId?: string | null,
   allowedGuestDocIds?: string[]
 ): Promise<ChunkCitation[]> {
-  const sanitized = userQuery.replace(/\x00/g, '').replace(/\u0000/g, '');
-  if (!sanitized.trim()) return [];
+  const sanitized = userQuery.replace(/\x00/g, '').replace(/\u0000/g, '').trim();
+  if (!sanitized) return [];
 
-  // Check if AI Only / NONE mode is explicitly requested
   const isNone =
     !selectedDocumentId ||
     selectedDocumentId === 'NONE' ||
@@ -34,32 +33,30 @@ export async function performHybridSearch(
     return [];
   }
 
-  // Check if user is asking for a general document summary / overview
-  const isSummaryQuery = /summarize|summary|overview|main points|key points|explain the document|about this file|tell me about|analyze document|what do you know|apa yang kamu ketahui|ketahui dari file|ringkas|rangkuman/i.test(sanitized);
+  const isSummaryQuery =
+    /summarize|summary|overview|main points|key points|explain the document|about this file|tell me about|analyze document|what do you know|apa yang kamu ketahui|ketahui dari file|ringkas|rangkuman/i.test(
+      sanitized
+    );
 
-  // Only generate vector embedding when actually needed (skip for summary queries to avoid timeout)
+  const keywords = sanitized
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2)
+    .slice(0, 8);
+
   let vectorSqlString = '';
   if (!isSummaryQuery) {
     const queryVector = await generateEmbedding(sanitized);
     vectorSqlString = `[${queryVector.join(',')}]`;
   }
 
-  // Clean text terms for tsquery / keyword search
-  const keywords = sanitized
-    .replace(/[^\w\s]/gi, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 2)
-    .slice(0, 5);
-
   try {
     const params: any[] = [];
     let paramIdx = 1;
 
-    // Security Scoping
     let guestDocIds: string[] = [];
-
     if (!userId) {
-      // Guest Mode: collect all allowed document IDs for this session
       guestDocIds = Array.from(
         new Set([
           ...(allowedGuestDocIds || []),
@@ -72,26 +69,23 @@ export async function performHybridSearch(
       ).filter((id) => id !== 'ALL' && id !== 'NONE');
     }
 
-    const whereConditions: string[] = userId ? ["d.status = 'READY'"] : ["1=1"];
+    const whereConditions: string[] = userId ? ["d.status = 'READY'"] : ['1=1'];
 
     if (userId) {
       whereConditions.push(`d.user_id = $${paramIdx}`);
       params.push(userId);
       paramIdx++;
     } else {
-      // Guest: restrict to unassigned guest documents (user_id IS NULL)
       whereConditions.push(`(d.user_id IS NULL OR d.user_id = '')`);
       if (guestDocIds.length > 0) {
         whereConditions.push(`d.id::text = ANY($${paramIdx}::text[])`);
         params.push(guestDocIds);
         paramIdx++;
       } else {
-        // Fallback: match any unassigned guest document uploaded in the last 2 hours
         whereConditions.push(`d.created_at >= NOW() - INTERVAL '2 hours'`);
       }
     }
 
-    // Optional: user explicitly selected specific document(s) from dropdown
     if (selectedDocumentId && userId) {
       const docIds = Array.isArray(selectedDocumentId) ? selectedDocumentId : [selectedDocumentId];
       const validDocIds = docIds.filter((id) => id !== 'ALL' && id !== 'NONE');
@@ -109,46 +103,54 @@ export async function performHybridSearch(
       sql = `
         SELECT c.id, c.document_id as "documentId", c.content, c.page_number as "pageNumber",
                d.title as "documentTitle", d.file_type as "fileType",
-               0.95 as "vectorScore"
+               0.92 as "vectorScore",
+               0.0 as "ftsRank"
         FROM document_chunks c
         JOIN documents d ON c.document_id::text = d.id::text
         WHERE ${whereClause}
         ORDER BY c.page_number ASC, c.id ASC LIMIT 10
       `;
     } else {
-      const vecParamIdx = paramIdx;
+      const vecParamIdx = paramIdx++;
       params.push(vectorSqlString);
+      const qParamIdx = paramIdx++;
+      params.push(sanitized);
+
       sql = `
         SELECT c.id, c.document_id as "documentId", c.content, c.page_number as "pageNumber",
                d.title as "documentTitle", d.file_type as "fileType",
-               (1 - (c.embedding <=> $${vecParamIdx}::vector)) as "vectorScore"
+               GREATEST(0, 1 - (c.embedding <=> $${vecParamIdx}::vector)) as "vectorScore",
+               ts_rank_cd(to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(c.content, '')), plainto_tsquery('simple', $${qParamIdx})) as "ftsRank"
         FROM document_chunks c
         JOIN documents d ON c.document_id::text = d.id::text
         WHERE ${whereClause}
-        ORDER BY c.embedding <=> $${vecParamIdx}::vector ASC LIMIT 12
+        ORDER BY (
+          GREATEST(0, 1 - (c.embedding <=> $${vecParamIdx}::vector)) * 0.45 +
+          LEAST(1.0, ts_rank_cd(to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(c.content, '')), plainto_tsquery('simple', $${qParamIdx})) * 2.5) * 0.55
+        ) DESC
+        LIMIT 16
       `;
     }
 
     const res = await query(sql, params);
-
     if (!res.rows || res.rows.length === 0) {
       return [];
     }
 
-    // Score with Reciprocal Rank Fusion / Weighted Hybrid Scoring
     const scoredCitations: ChunkCitation[] = res.rows.map((row: any) => {
-      const vecScore = Math.min(0.99, Math.max(0.70, parseFloat(row.vectorScore || '0.85')));
+      const rawVec = Math.min(1, Math.max(0, parseFloat(row.vectorScore || '0')));
+      const ftsRank = Math.min(1, Math.max(0, parseFloat(row.ftsRank || '0') * 2.5));
 
+      const lowerHaystack = `${row.documentTitle || ''} ${row.content || ''}`.toLowerCase();
       let keywordHits = 0;
-      const lowerContent = (row.content || '').toLowerCase();
       keywords.forEach((kw) => {
-        if (lowerContent.includes(kw.toLowerCase())) {
-          keywordHits += 1;
-        }
+        if (lowerHaystack.includes(kw)) keywordHits += 1;
       });
+      const keywordRatio = keywords.length > 0 ? keywordHits / keywords.length : 0;
 
-      const textMatchRatio = keywords.length > 0 ? keywordHits / keywords.length : 0;
-      const hybridScore = Number((vecScore * 0.7 + textMatchRatio * 0.3).toFixed(3));
+      const combinedScore = isSummaryQuery
+        ? 0.92
+        : Number(Math.min(0.99, rawVec * 0.4 + Math.max(ftsRank, keywordRatio) * 0.6).toFixed(3));
 
       let sourceType: ChunkCitation['sourceType'] = 'document';
       const fileType = (row.fileType || '').toLowerCase();
@@ -166,9 +168,9 @@ export async function performHybridSearch(
         documentTitle: row.documentTitle,
         content: row.content,
         pageNumber: row.pageNumber || 1,
-        similarityScore: vecScore,
-        hybridScore: hybridScore,
-        sourceType: sourceType,
+        similarityScore: combinedScore,
+        hybridScore: combinedScore,
+        sourceType,
       };
     });
 

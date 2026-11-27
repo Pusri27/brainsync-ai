@@ -2,30 +2,31 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { ActiveTab, DocumentItem, ChatMessage } from '@/types';
-import { OPENROUTER_MODELS } from '@/lib/models';
+import { DEFAULT_FREE_MODEL } from '@/lib/models';
 import { Sidebar } from '@/components/Sidebar';
 import { Header } from '@/components/Header';
 import { OverviewStats } from '@/components/Dashboard/OverviewStats';
 import { DocumentManager } from '@/components/Documents/DocumentManager';
+import { NoteEditorModal } from '@/components/Documents/NoteEditorModal';
 import { ChatInterface } from '@/components/Chat/ChatInterface';
 import KnowledgeGraph from '@/components/Dashboard/KnowledgeGraph';
 import RagAnalytics from '@/components/Dashboard/RagAnalytics';
 import { ToastContainer, ToastMessage } from '@/components/Toast';
 import { AuthModal } from '@/components/AuthModal';
 
-
 export default function Home() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('chat');
   const [user, setUser] = useState<{ id: string; name: string; email: string } | null>(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalInitialMode, setAuthModalInitialMode] = useState<'login' | 'register'>('login');
+  const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [conversations, setConversations] = useState<Array<{ id: string; title: string }>>([]);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedModel, setSelectedModel] = useState<string>(OPENROUTER_MODELS[4].id); // Default to guest-supported model
+  const [selectedModel, setSelectedModel] = useState<string>(DEFAULT_FREE_MODEL);
   const [streamingConvId, setStreamingConvId] = useState<string | null>(null);
   const [suggestedFollowUps, setSuggestedFollowUps] = useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -33,6 +34,7 @@ export default function Home() {
   const currentConvIdRef = useRef<string | null>(currentConversationId);
   const userRef = useRef<{ id: string; name: string; email: string } | null>(null);
   const documentsRef = useRef<DocumentItem[]>([]);
+  const isFetchingRef = useRef(false);
 
   useEffect(() => {
     currentConvIdRef.current = currentConversationId;
@@ -48,9 +50,21 @@ export default function Home() {
 
   const isCurrentChatStreaming =
     streamingConvId !== null &&
-    (streamingConvId === currentConversationId || (streamingConvId === 'NEW' && !currentConversationId));
+    (streamingConvId === currentConversationId ||
+      (streamingConvId === 'NEW' && !currentConversationId));
 
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const showToast = (type: 'success' | 'error' | 'info', message: string) => {
+    const newToast: ToastMessage = {
+      id: `toast-${Date.now()}-${Math.random()}`,
+      type,
+      message,
+    };
+    setToasts((prev) => [...prev.slice(-2), newToast]);
+  };
+
+  const handleDismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
 
   const checkUserSession = async () => {
     try {
@@ -59,143 +73,63 @@ export default function Home() {
         const data = await res.json();
         if (data.user) {
           setUser(data.user);
+          userRef.current = data.user;
           return data.user;
         }
       }
-    } catch (err) {
-      console.warn('Auth check error:', err);
+    } catch {
+      // Unauthenticated guest session
     }
     setUser(null);
+    userRef.current = null;
     return null;
   };
 
-  const fetchLatestData = async (silent = true) => {
-    if (!silent) setIsSyncing(true);
+  const fetchLatestDataSafe = async () => {
+    if (isFetchingRef.current || !userRef.current) return;
+    isFetchingRef.current = true;
     try {
-      const docRes = await fetch('/api/documents');
+      const [docRes, convRes] = await Promise.all([
+        fetch('/api/documents'),
+        fetch('/api/chats'),
+      ]);
+
       if (docRes.ok) {
         const docData = await docRes.json();
-        if (docData.documents && Array.isArray(docData.documents)) {
-          // Only overwrite documents from server if user is logged in
-          // Guest in-memory docs must NOT be wiped by the empty [] returned from GET /api/documents
-          if (userRef.current) {
-            setDocuments(docData.documents);
-          }
+        if (Array.isArray(docData.documents) && userRef.current) {
+          setDocuments(docData.documents);
         }
       }
-
-      const convRes = await fetch('/api/chats');
       if (convRes.ok) {
         const convData = await convRes.json();
-        if (convData.conversations && Array.isArray(convData.conversations)) {
-          if (userRef.current) {
-            setConversations(convData.conversations);
-          }
+        if (Array.isArray(convData.conversations) && userRef.current) {
+          setConversations(convData.conversations);
         }
       }
     } catch (err) {
-      console.warn('Could not refresh data from backend API:', err);
-    } finally {
-      if (!silent) setIsSyncing(false);
-    }
-  };
-
-  // Ref to prevent concurrent duplicate fetches while one is already in-flight
-  const isFetchingRef = useRef(false);
-  const fetchLatestDataSafe = async (silent = true) => {
-    if (isFetchingRef.current) return; // skip if previous fetch not yet done
-    isFetchingRef.current = true;
-    try {
-      await fetchLatestData(silent);
+      console.warn('Could not refresh workspace data:', err);
     } finally {
       isFetchingRef.current = false;
     }
   };
 
-  const handleOpenAuthModal = (mode: 'login' | 'register' = 'login') => {
-    setAuthModalInitialMode(mode);
-    setIsAuthModalOpen(true);
-  };
-
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-    } catch (err) {
-      console.warn('Logout error:', err);
-    }
-    setUser(null);
-    setDocuments([]);
-    setConversations([]);
-    setMessages([]);
-    setCurrentConversationId(null);
-    showToast('info', 'Signed out. Switched to Guest Mode.');
-  };
-
-  const handleAuthSuccess = async (authUser: { id: string; name: string; email: string }) => {
-    setUser(authUser);
-
-    // Auto-migrate guest session (documents & chat messages) to user's account
-    const guestDocIds = documents.map((d) => d.id);
-    if (guestDocIds.length > 0 || messages.length > 0) {
-      showToast('info', 'Saving your guest session documents and chat to your account...');
-      try {
-        const claimRes = await fetch('/api/auth/claim-guest-session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            documentIds: guestDocIds,
-            messages: messages,
-          }),
-        });
-
-        if (claimRes.ok) {
-          const claimData = await claimRes.json();
-          showToast('success', 'Your guest session data has been saved to your account!');
-          if (claimData.conversationId) {
-            setCurrentConversationId(claimData.conversationId);
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to claim guest session:', err);
-      }
-    }
-
-    await fetchLatestDataSafe(true);
-  };
-
-  // 1. Initial load + Session Check + Polling ONLY while documents are being processed
-  const hasProcessing = documents.some((d) => d.status === 'PROCESSING');
-
   useEffect(() => {
     let mounted = true;
-
     const init = async () => {
       if (!mounted) return;
       const currentUser = await checkUserSession();
-      if (currentUser) {
-        await fetchLatestDataSafe(true);
+      if (currentUser && mounted) {
+        await fetchLatestDataSafe();
       }
     };
-
     init();
-
-    let interval: NodeJS.Timeout | null = null;
-    if (hasProcessing && user) {
-      // Use 6s interval (not 2s) to give Neon time to respond before sending next request
-      interval = setInterval(() => fetchLatestDataSafe(true), 6000);
-    }
-
     return () => {
       mounted = false;
-      if (interval) clearInterval(interval);
     };
-  }, [hasProcessing, Boolean(user)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-
-  // 2. Fetch real messages when currentConversationId changes
   useEffect(() => {
     if (!currentConversationId || !user) return;
-
     let isSubscribed = true;
 
     async function loadMessages() {
@@ -203,7 +137,7 @@ export default function Home() {
         const res = await fetch(`/api/chats/${currentConversationId}`);
         if (res.ok && isSubscribed) {
           const data = await res.json();
-          if (data.messages && Array.isArray(data.messages)) {
+          if (Array.isArray(data.messages)) {
             const formattedMsgs: ChatMessage[] = data.messages.map((m: any) => ({
               id: m.id,
               sender: m.sender,
@@ -213,9 +147,7 @@ export default function Home() {
                 : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
               citations: m.citations,
             }));
-            if (isSubscribed) {
-              setMessages(formattedMsgs);
-            }
+            setMessages(formattedMsgs);
           }
         }
       } catch (err) {
@@ -224,23 +156,54 @@ export default function Home() {
     }
 
     loadMessages();
-
     return () => {
       isSubscribed = false;
     };
   }, [currentConversationId, user]);
 
-  const showToast = (type: 'success' | 'error' | 'info', message: string) => {
-    const newToast: ToastMessage = {
-      id: `toast-${Date.now()}-${Math.random()}`,
-      type,
-      message,
-    };
-    setToasts((prev) => [...prev, newToast]);
+  const handleOpenAuthModal = (mode: 'login' | 'register' = 'login') => {
+    setAuthModalInitialMode(mode);
+    setIsAuthModalOpen(true);
   };
 
-  const handleDismissToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {}
+    setUser(null);
+    userRef.current = null;
+    setDocuments([]);
+    setConversations([]);
+    setMessages([]);
+    setCurrentConversationId(null);
+    setSuggestedFollowUps([]);
+    showToast('info', 'Signed out.');
+  };
+
+  const handleAuthSuccess = async (authUser: { id: string; name: string; email: string }) => {
+    setUser(authUser);
+    userRef.current = authUser;
+
+    const guestDocIds = documentsRef.current
+      .map((d) => d.id)
+      .filter((id) => !id.startsWith('temp-'));
+    if (guestDocIds.length > 0 || messages.length > 0) {
+      try {
+        const claimRes = await fetch('/api/auth/claim-guest-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ documentIds: guestDocIds, messages }),
+        });
+        if (claimRes.ok) {
+          const claimData = await claimRes.json();
+          if (claimData.conversationId) {
+            setCurrentConversationId(claimData.conversationId);
+          }
+        }
+      } catch {}
+    }
+
+    await fetchLatestDataSafe();
   };
 
   const handleNewChat = () => {
@@ -248,8 +211,6 @@ export default function Home() {
     setMessages([]);
     setSuggestedFollowUps([]);
     setActiveTab('chat');
-    showToast('info', 'New chat session started.');
-    if (user) fetchLatestData(true);
   };
 
   const handleSelectConversation = (id: string) => {
@@ -265,39 +226,31 @@ export default function Home() {
   const handleDeleteConversation = async (id: string) => {
     try {
       await fetch(`/api/chats/${id}`, { method: 'DELETE' });
-    } catch (err) {
-      console.warn('Error deleting conversation:', err);
-    }
+    } catch {}
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (currentConversationId === id) {
       setCurrentConversationId(null);
       setMessages([]);
     }
-    showToast('info', 'Chat history deleted.');
-    if (user) fetchLatestData(true);
+    showToast('info', 'Thread deleted.');
   };
 
   const handleUploadDocument = async (file: File): Promise<DocumentItem | null> => {
-    // Guest Mode Document Restriction: Max 1 document allowed
-    if (!user && documents.length >= 1) {
-      showToast('error', 'Guest Mode limit reached (Maximum 1 document). Please Sign In or Register for unlimited document uploads.');
+    if (!userRef.current && documentsRef.current.length >= 2) {
+      showToast('info', 'Sign in to store more than 2 documents in your library.');
       handleOpenAuthModal('login');
       return null;
     }
 
-    const tempId = `temp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-    const fileSizeStr = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const fileSizeStr = `${Math.max(0.01, file.size / (1024 * 1024)).toFixed(2)} MB`;
     const ext = file.name.split('.').pop()?.toUpperCase() || 'TXT';
-    let fileType = 'TXT';
-    if (ext === 'PDF') fileType = 'PDF';
-    else if (ext === 'MD') fileType = 'Markdown';
-    else if (['PNG', 'JPG', 'JPEG', 'WEBP'].includes(ext)) fileType = 'Image (OCR)';
-    else if (['MP3', 'WAV', 'M4A', 'OGG'].includes(ext)) fileType = 'Audio Transcript';
+    const fileType = ext === 'PDF' ? 'PDF' : ext === 'MD' ? 'Markdown' : 'Text';
 
     const tempDoc: DocumentItem = {
       id: tempId,
       title: file.name,
-      filePath: `/storage/docs/${file.name}`,
+      filePath: `/library/${file.name}`,
       fileType,
       fileSize: fileSizeStr,
       status: 'PROCESSING',
@@ -305,10 +258,8 @@ export default function Home() {
       createdAt: new Date().toISOString(),
     };
 
-    // Immediately insert temporary document so it displays instantly in UI list
     setDocuments((prev) => [tempDoc, ...prev]);
 
-    showToast('info', `Uploading "${file.name}"...`);
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -321,46 +272,54 @@ export default function Home() {
       if (res.ok) {
         const data = await res.json();
         if (data.document) {
-          if (user) {
-            showToast('success', `Document "${file.name}" indexed & saved to account!`);
-            setDocuments((prev) =>
-              prev.map((d) => (d.id === tempId ? { ...data.document } : d))
-            );
-            await fetchLatestData(true);
-          } else {
-            showToast('info', `Document "${file.name}" indexed in Guest Mode. Sign in to save permanently.`);
-            setDocuments((prev) =>
-              prev.map((d) => (d.id === tempId ? { ...data.document } : d))
-            );
-          }
-          return data.document as DocumentItem;
+          const savedDoc: DocumentItem = {
+            ...data.document,
+            status: 'READY',
+            chunksCount: Number(data.document.chunksCount ?? 1),
+          };
+          setDocuments((prev) => prev.map((d) => (d.id === tempId ? savedDoc : d)));
+          showToast('success', `"${file.name}" indexed and ready.`);
+          return savedDoc;
         }
       } else {
         const errData = await res.json().catch(() => ({}));
-        showToast('error', errData.error || `Failed to upload "${file.name}"`);
+        showToast('error', errData.error || `Failed to upload "${file.name}".`);
         setDocuments((prev) => prev.filter((d) => d.id !== tempId));
       }
-    } catch (err) {
-      console.warn('Upload API error:', err);
-      showToast('error', `Failed to upload "${file.name}"`);
+    } catch {
+      showToast('error', `Failed to upload "${file.name}".`);
       setDocuments((prev) => prev.filter((d) => d.id !== tempId));
     }
     return null;
   };
 
+  const handleSaveNote = async (title: string, content: string) => {
+    const cleanFilename = title.toLowerCase().endsWith('.md') ? title : `${title}.md`;
+    const noteFile = new File([content], cleanFilename, { type: 'text/markdown' });
+    const saved = await handleUploadDocument(noteFile);
+    if (saved) {
+      setActiveTab('documents');
+    }
+  };
+
+  const handleDocumentAdded = (doc: DocumentItem) => {
+    setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
+  };
+
   const handleDeleteDocument = async (id: string) => {
     try {
       await fetch(`/api/documents/${id}`, { method: 'DELETE' });
-    } catch (err) {
-      console.warn('Delete document API error:', err);
-    }
+    } catch {}
     setDocuments((prev) => prev.filter((doc) => doc.id !== id));
-    showToast('info', 'Document removed.');
-    if (user) fetchLatestData(true);
+    showToast('info', 'Removed from library.');
   };
 
-  const handleSendMessage = async (text: string, selectedDocumentId?: string | string[], urls?: string[], webSearch?: boolean) => {
-
+  const handleSendMessage = async (
+    text: string,
+    selectedDocumentId?: string | string[],
+    urls?: string[],
+    webSearch?: boolean
+  ) => {
     const activeConvId = currentConversationId;
     const targetConvKey = activeConvId || 'NEW';
 
@@ -384,10 +343,10 @@ export default function Home() {
           message: text,
           model: selectedModel,
           conversationId: activeConvId,
-          selectedDocumentId: selectedDocumentId,
+          selectedDocumentId,
           urls: urls ?? [],
           webSearch: webSearch ?? false,
-          documentIds: documentsRef.current.map((d) => d.id),
+          documentIds: documentsRef.current.map((d) => d.id).filter((id) => !id.startsWith('temp-')),
           guestHistory: messages.map((m) => ({
             role: m.sender === 'user' ? 'user' : 'assistant',
             content: m.content,
@@ -406,56 +365,44 @@ export default function Home() {
         };
 
         const newConvId = data.conversationId || activeConvId;
-
-        // Update active screen messages only if user is still on the originating conversation
         if (
           currentConvIdRef.current === activeConvId ||
           (!activeConvId && (currentConvIdRef.current === null || currentConvIdRef.current === newConvId))
         ) {
           setMessages((prev) => [...prev, aiMsg]);
-          if (data.suggestedFollowUps && Array.isArray(data.suggestedFollowUps)) {
+          if (Array.isArray(data.suggestedFollowUps)) {
             setSuggestedFollowUps(data.suggestedFollowUps);
           }
-          if (newConvId && currentConvIdRef.current !== newConvId && currentConvIdRef.current === null) {
+          if (newConvId && currentConvIdRef.current === null) {
             setCurrentConversationId(newConvId);
           }
         }
 
-        // Add or update sidebar title if authenticated user
-        if (user && data.suggestedTitle && newConvId) {
+        if (userRef.current && data.suggestedTitle && newConvId) {
           setConversations((prev) => {
             const exists = prev.some((c) => c.id === newConvId);
             if (exists) {
-              return prev.map((c) =>
-                c.id === newConvId ? { ...c, title: data.suggestedTitle } : c
-              );
+              return prev.map((c) => (c.id === newConvId ? { ...c, title: data.suggestedTitle } : c));
             }
-            return [
-              { id: newConvId, title: data.suggestedTitle, createdAt: new Date().toISOString() },
-              ...prev,
-            ];
+            return [{ id: newConvId, title: data.suggestedTitle }, ...prev];
           });
         }
-
-        if (user) fetchLatestData(true);
       } else {
         const errData = await res.json().catch(() => ({}));
-        showToast('error', errData.error || 'An error occurred while generating AI response.');
+        showToast('error', errData.error || 'Could not generate response.');
       }
-    } catch (err) {
-      console.warn('Chat API error:', err);
-      showToast('error', 'Failed to connect to AI server.');
+    } catch {
+      showToast('error', 'Connection error while contacting AI.');
     } finally {
       setStreamingConvId(null);
     }
   };
 
-  const handleRegenerate = async (assistantMsgId: string) => {
+  const handleRegenerate = async (
+    assistantMsgId: string,
+    selectedDocumentId?: string | string[]
+  ) => {
     if (streamingConvId !== null) return;
-
-    const targetConvId = currentConversationId;
-    if (!targetConvId) return;
-
     const assistantIdx = messages.findIndex((m) => m.id === assistantMsgId);
     if (assistantIdx === -1) return;
 
@@ -466,14 +413,11 @@ export default function Home() {
         break;
       }
     }
-
     if (!userPromptText) return;
 
-    // Remove the old assistant message in-place if currently viewing targetConvId
-    if (currentConvIdRef.current === targetConvId) {
-      setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
-    }
-    setStreamingConvId(targetConvId);
+    const targetConvId = currentConversationId;
+    setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+    setStreamingConvId(targetConvId || 'NEW');
 
     try {
       const res = await fetch('/api/chat', {
@@ -483,6 +427,8 @@ export default function Home() {
           message: userPromptText,
           model: selectedModel,
           conversationId: targetConvId,
+          selectedDocumentId: selectedDocumentId ?? ['ALL'],
+          documentIds: documentsRef.current.map((d) => d.id).filter((id) => !id.startsWith('temp-')),
           isRetry: true,
           assistantMessageId: assistantMsgId,
         }),
@@ -497,33 +443,26 @@ export default function Home() {
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           citations: data.citations,
         };
-
-        if (currentConvIdRef.current === targetConvId) {
-          setMessages((prev) => [...prev, newAiMsg]);
-          if (data.suggestedFollowUps && Array.isArray(data.suggestedFollowUps)) {
-            setSuggestedFollowUps(data.suggestedFollowUps);
-          }
+        setMessages((prev) => [...prev, newAiMsg]);
+        if (Array.isArray(data.suggestedFollowUps)) {
+          setSuggestedFollowUps(data.suggestedFollowUps);
         }
       } else {
-        const errData = await res.json().catch(() => ({}));
-        showToast('error', errData.error || 'Failed to retry AI response.');
+        showToast('error', 'Could not regenerate response.');
       }
-    } catch (err) {
-      console.warn('Regenerate API error:', err);
-      showToast('error', 'Failed to connect to AI server.');
+    } catch {
+      showToast('error', 'Connection error while retrying.');
     } finally {
       setStreamingConvId(null);
     }
   };
 
   return (
-    <div className="flex min-h-screen bg-[#212121] text-[#ececec]">
-      {/* Sidebar Navigation */}
+    <div className="flex h-screen w-screen overflow-hidden bg-[#FAF9F6] text-[#181A18]">
       <Sidebar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         documentCount={documents.length}
-        onOpenUpload={() => setActiveTab('documents')}
         onNewChat={handleNewChat}
         conversations={conversations}
         currentConversationId={currentConversationId}
@@ -532,46 +471,29 @@ export default function Home() {
         user={user}
         onOpenAuthModal={handleOpenAuthModal}
         onLogout={handleLogout}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      {/* Main Workspace Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
         <Header
           activeTab={activeTab}
           onOpenUpload={() => setActiveTab('documents')}
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
-          onNavigateToDocuments={() => setActiveTab('documents')}
+          onOpenNewNote={() => setIsNoteModalOpen(true)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
           selectedModel={selectedModel}
           setSelectedModel={setSelectedModel}
-          isSyncing={isSyncing}
-          onRefresh={() => fetchLatestData(false)}
           user={user}
           onOpenAuthModal={handleOpenAuthModal}
-          onLogout={handleLogout}
         />
 
-        <main className={`flex-1 min-h-0 ${activeTab === 'chat' ? 'overflow-hidden p-0 flex flex-col' : 'p-6 overflow-y-auto'}`}>
-          {activeTab === 'dashboard' && (
-            <OverviewStats
-              documents={documents}
-              setActiveTab={setActiveTab}
-              onOpenUpload={() => setActiveTab('documents')}
-              user={user}
-              onOpenAuthModal={handleOpenAuthModal}
-            />
-          )}
-
-          {activeTab === 'documents' && (
-            <DocumentManager
-              documents={documents}
-              onUploadDocument={handleUploadDocument}
-              onDeleteDocument={handleDeleteDocument}
-              searchQuery={searchQuery}
-              onShowToast={showToast}
-            />
-          )}
-
+        <main
+          className={`flex-1 min-h-0 ${
+            activeTab === 'chat'
+              ? 'overflow-hidden p-0 flex flex-col'
+              : 'p-4 sm:p-6 overflow-y-auto'
+          }`}
+        >
           {activeTab === 'chat' && (
             <ChatInterface
               messages={messages}
@@ -582,30 +504,37 @@ export default function Home() {
               documents={documents}
               suggestedFollowUps={suggestedFollowUps}
               onUploadDocument={handleUploadDocument}
+              onOpenNewNote={() => setIsNoteModalOpen(true)}
               selectedModel={selectedModel}
             />
           )}
 
-          {activeTab === 'graph' && (
-            <KnowledgeGraph
+          {activeTab === 'documents' && (
+            <DocumentManager
               documents={documents}
-              user={user}
-              onOpenAuthModal={handleOpenAuthModal}
+              onUploadDocument={handleUploadDocument}
+              onDocumentAdded={handleDocumentAdded}
+              onDeleteDocument={handleDeleteDocument}
+              onOpenNewNote={() => setIsNoteModalOpen(true)}
+              onShowToast={showToast}
             />
           )}
 
-          {activeTab === 'analytics' && (
-            <RagAnalytics
+          {activeTab === 'dashboard' && (
+            <OverviewStats
               documents={documents}
+              setActiveTab={setActiveTab}
+              onOpenNewNote={() => setIsNoteModalOpen(true)}
               user={user}
-              onOpenAuthModal={handleOpenAuthModal}
             />
           )}
+
+          {activeTab === 'graph' && <KnowledgeGraph documents={documents} user={user} />}
+
+          {activeTab === 'analytics' && <RagAnalytics documents={documents} user={user} />}
         </main>
-
       </div>
 
-      {/* Authentication Modal */}
       <AuthModal
         isOpen={isAuthModalOpen}
         initialMode={authModalInitialMode}
@@ -614,7 +543,12 @@ export default function Home() {
         onShowToast={showToast}
       />
 
-      {/* Global Toast Container */}
+      <NoteEditorModal
+        isOpen={isNoteModalOpen}
+        onClose={() => setIsNoteModalOpen(false)}
+        onSaveNote={handleSaveNote}
+      />
+
       <ToastContainer toasts={toasts} onDismiss={handleDismissToast} />
     </div>
   );
