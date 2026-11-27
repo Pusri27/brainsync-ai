@@ -51,6 +51,8 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onOpenNewNote}
+          aria-label="New Note"
+          title="New Note"
           className="inline-flex items-center gap-1.5 bg-[#FFFFFF] hover:bg-[#F3F1EB] text-[#181A18] border border-[#D4CFC3] font-medium text-xs px-2.5 sm:px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
         >
           <FilePlus2 className="w-3.5 h-3.5 text-[#1F6F54] shrink-0" />

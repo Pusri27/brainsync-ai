@@ -356,17 +356,21 @@ ${contextText}`;
             {
               role: 'system',
               content:
-                'Create a concise thread title (maximum 6 words, no quotes, no trailing period) summarizing the user message. Reply ONLY with the title text.',
+                'Summarize ONLY the topic of the user question in 3 to 5 plain words. Do NOT answer the question, do NOT invent facts or numbers, no quotes, no trailing punctuation. Reply ONLY with the short topic title.',
             },
             { role: 'user', content: sanitizedMessage },
           ],
           'nvidia/nemotron-3.5-lightning:free',
-          { maxTokens: 40, temperature: 0.2, timeoutMs: 8000 }
+          { maxTokens: 24, temperature: 0.1, timeoutMs: 8000 }
         );
 
-        const rawTitle = titleResult.content || sanitizedMessage.slice(0, 56);
+        const rawTitle = titleResult.content || sanitizedMessage.slice(0, 48);
         if (rawTitle && rawTitle.trim().length > 0) {
-          suggestedTitle = rawTitle.trim().replace(/^["']+|["']+$/g, '').substring(0, 72);
+          const cleanedTitle = rawTitle.trim().replace(/^["']+|["']+$/g, '').replace(/[.!?]+$/, '');
+          suggestedTitle =
+            cleanedTitle.length > 52
+              ? cleanedTitle.slice(0, 52).replace(/\s+\S*$/, '')
+              : cleanedTitle;
           await query('UPDATE conversations SET title = $1 WHERE id = $2', [suggestedTitle, conversationId]);
         }
       } catch (titleErr) {
